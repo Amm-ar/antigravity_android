@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -36,6 +37,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,12 +57,21 @@ import com.antigravity.android.core.RootChecker
 import com.antigravity.android.core.RuntimeMode
 import com.antigravity.android.core.apps.AppRegistry
 import com.antigravity.android.core.apps.InstalledApp
+import com.antigravity.android.core.runtime.ProcessOutput
+import com.antigravity.android.core.runtime.ProcessRunner
+import com.antigravity.android.core.runtime.RootfsInstaller
+import com.antigravity.android.core.vnc.RfbClient
+import com.antigravity.android.core.vnc.RfbFramebuffer
 import com.antigravity.android.core.vnc.VncConnectionState
 import com.antigravity.android.core.vnc.VncServerManager
 import com.antigravity.android.ui.VncCanvasScreen
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 private enum class AppTab(val label: String) {
     APPS("Apps"),
@@ -88,12 +99,22 @@ private fun AntigravityApp(envManager: EnvironmentManager) {
     val snackbarHostState = remember { SnackbarHostState() }
 
     val rootAvailable = remember { RootChecker.isRootAvailable() }
+    val processRunner = remember { ProcessRunner() }
+    val rootfsInstaller = remember(envManager) { RootfsInstaller(envManager.rootfsDir) }
+    val rfbClient = remember { RfbClient(host = "127.0.0.1", port = 5901) }
+
     var activeTab by remember { mutableStateOf(AppTab.APPS) }
     var selectedMode by remember { mutableStateOf(RootChecker.recommendedMode(rootAvailable)) }
     var selectedDistro by remember { mutableStateOf(DistroId.ALPINE) }
     var sharedProjectsPath by remember { mutableStateOf("/storage/emulated/0/Projects") }
     var statusMessage by remember { mutableStateOf("Ready. Auto-selected ${selectedMode.displayName}.") }
+    var rootfsInstalled by remember { mutableStateOf(rootfsInstaller.isRootfsInstalled()) }
+    var isInstallingRootfs by remember { mutableStateOf(false) }
+
     var vncState by remember { mutableStateOf(VncConnectionState.STOPPED) }
+    var vncFramebuffer by remember { mutableStateOf<RfbFramebuffer?>(null) }
+    var vncJob by remember { mutableStateOf<Job?>(null) }
+
     var terminalLog by remember { mutableStateOf("Antigravity Android shell log ready.\n") }
     var terminalInput by remember { mutableStateOf("") }
     var installedApps by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
@@ -109,6 +130,19 @@ private fun AntigravityApp(envManager: EnvironmentManager) {
         AppRegistry(envManager.rootfsDir, envManager.privateHomeDir)
     }
 
+    fun executeInShell(command: String, asRoot: Boolean = selectedMode == RuntimeMode.CHROOT) {
+        terminalLog += "\n$ $command\n"
+        scope.launch {
+            processRunner.run(command, asRoot = asRoot).collect { event ->
+                when (event) {
+                    is ProcessOutput.Line -> terminalLog += "${event.text}\n"
+                    is ProcessOutput.Exited -> terminalLog += "[exited ${event.code}]\n"
+                    is ProcessOutput.Failed -> terminalLog += "[error: ${event.error}]\n"
+                }
+            }
+        }
+    }
+
     fun rescanApps() {
         scope.launch {
             val scanned = withContext(Dispatchers.IO) { appRegistry.scanInstalledApps() }
@@ -121,8 +155,65 @@ private fun AntigravityApp(envManager: EnvironmentManager) {
         }
     }
 
+    fun startVncSession() {
+        vncJob?.cancel()
+        val startCmd = CommandBuilder.buildStartCommand(
+            config,
+            guestCommand = VncServerManager.buildStartSessionCommand(config),
+        )
+        vncState = VncConnectionState.STARTING
+        executeInShell(startCmd)
+
+        vncJob = scope.launch {
+            delay(1500)
+            val result = rfbClient.connect()
+            if (result.isFailure) {
+                vncState = VncConnectionState.ERROR
+                statusMessage = "VNC connect failed: ${result.exceptionOrNull()?.message}"
+                snackbarHostState.showSnackbar(statusMessage)
+                return@launch
+            }
+            vncState = VncConnectionState.CONNECTED
+            vncFramebuffer = result.getOrNull()
+            try {
+                while (isActive && rfbClient.isConnected) {
+                    val update = rfbClient.readNextFramebufferUpdate()
+                    if (update != null) {
+                        vncFramebuffer = update
+                    }
+                    rfbClient.requestUpdate(incremental = true)
+                }
+            } catch (e: Exception) {
+                if (isActive) {
+                    vncState = VncConnectionState.ERROR
+                    terminalLog += "[VNC disconnected: ${e.message}]\n"
+                }
+            }
+        }
+    }
+
+    fun stopVncSession() {
+        vncJob?.cancel()
+        vncJob = null
+        rfbClient.disconnect()
+        vncFramebuffer = null
+        vncState = VncConnectionState.STOPPED
+        val stopCmd = CommandBuilder.buildStartCommand(
+            config,
+            guestCommand = VncServerManager.buildStopSessionCommand(config),
+        )
+        executeInShell(stopCmd)
+    }
+
     LaunchedEffect(Unit) {
         rescanApps()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            vncJob?.cancel()
+            rfbClient.disconnect()
+        }
     }
 
     fun copyToClipboard(label: String, text: String) {
@@ -153,14 +244,17 @@ private fun AntigravityApp(envManager: EnvironmentManager) {
                 onLaunchApp = { app ->
                     if (app.isTerminal) {
                         val cmd = CommandBuilder.buildStartCommand(config, guestCommand = app.exec)
-                        terminalLog += "\n$ $cmd\n"
+                        executeInShell(cmd)
                         activeTab = AppTab.TERMINAL
                     } else {
-                        val cmd = CommandBuilder.buildDesktopAppCommand(app.exec, display = config.display)
-                        terminalLog += "\n$ $cmd\n"
+                        val cmd = CommandBuilder.buildStartCommand(
+                            config,
+                            guestCommand = CommandBuilder.buildDesktopAppCommand(app.exec, display = config.display),
+                        )
+                        executeInShell(cmd)
                         activeTab = AppTab.DESKTOP
                     }
-                    scope.launch { snackbarHostState.showSnackbar("Prepared launch for ${app.name}") }
+                    scope.launch { snackbarHostState.showSnackbar("Launching ${app.name}") }
                 },
                 modifier = Modifier.padding(padding),
             )
@@ -170,17 +264,15 @@ private fun AntigravityApp(envManager: EnvironmentManager) {
                 vncHost = "127.0.0.1",
                 vncPort = config.vncPort,
                 resolution = config.vncResolution,
-                onStartDesktop = {
-                    val startCmd = VncServerManager.buildStartSessionCommand(config)
-                    terminalLog += "\n$ $startCmd\n"
-                    vncState = VncConnectionState.STARTING
-                    scope.launch { snackbarHostState.showSnackbar("Prepared Openbox + VNC start command") }
+                framebuffer = vncFramebuffer,
+                onPointerTap = { x, y ->
+                    scope.launch {
+                        rfbClient.sendPointerEvent(x, y, buttonMask = 1)
+                        rfbClient.sendPointerEvent(x, y, buttonMask = 0)
+                    }
                 },
-                onStopDesktop = {
-                    val stopCmd = VncServerManager.buildStopSessionCommand(config)
-                    terminalLog += "\n$ $stopCmd\n"
-                    vncState = VncConnectionState.STOPPED
-                },
+                onStartDesktop = { startVncSession() },
+                onStopDesktop = { stopVncSession() },
                 onOpenExternalVnc = {
                     val uri = Uri.parse(VncServerManager.buildVncUri(port = config.vncPort))
                     val intent = Intent(Intent.ACTION_VIEW, uri)
@@ -196,11 +288,11 @@ private fun AntigravityApp(envManager: EnvironmentManager) {
                 log = terminalLog,
                 commandInput = terminalInput,
                 onCommandInputChange = { terminalInput = it },
-                onQueueCommand = {
+                onRunCommand = {
                     val trimmed = terminalInput.trim()
                     if (trimmed.isNotEmpty()) {
                         val wrapped = CommandBuilder.buildStartCommand(config, guestCommand = trimmed)
-                        terminalLog += "\n$ $wrapped\n"
+                        executeInShell(wrapped)
                         terminalInput = ""
                     }
                 },
@@ -210,6 +302,8 @@ private fun AntigravityApp(envManager: EnvironmentManager) {
 
             AppTab.SETUP -> SetupTab(
                 rootAvailable = rootAvailable,
+                rootfsInstalled = rootfsInstalled,
+                isInstallingRootfs = isInstallingRootfs,
                 selectedMode = selectedMode,
                 onSelectMode = { selectedMode = it },
                 selectedDistro = selectedDistro,
@@ -227,6 +321,42 @@ private fun AntigravityApp(envManager: EnvironmentManager) {
                             "Failed: ${result.exceptionOrNull()?.message}"
                         }
                         snackbarHostState.showSnackbar(statusMessage)
+                    }
+                },
+                onDownloadAndInstallRootfs = {
+                    val url = rootfsInstaller.defaultDownloadUrl(
+                        distro = selectedDistro,
+                        arch = Build.SUPPORTED_ABIS.firstOrNull() ?: "aarch64",
+                    )
+                    if (url == null) {
+                        statusMessage = "Custom rootfs selected — extract your own tarball into ${envManager.rootfsDir.absolutePath}."
+                        scope.launch { snackbarHostState.showSnackbar(statusMessage) }
+                        return@SetupTab
+                    }
+                    isInstallingRootfs = true
+                    scope.launch {
+                        val archive = File(context.cacheDir, "${selectedDistro.name.lowercase()}-rootfs.tar.gz")
+                        val dl = rootfsInstaller.downloadArchive(url, archive) { p ->
+                            statusMessage = p.message
+                        }
+                        if (dl.isFailure) {
+                            statusMessage = "Download failed: ${dl.exceptionOrNull()?.message}"
+                            isInstallingRootfs = false
+                            snackbarHostState.showSnackbar(statusMessage)
+                            return@launch
+                        }
+                        val ext = rootfsInstaller.extractArchive(archive) { p ->
+                            statusMessage = p.message
+                        }
+                        rootfsInstalled = rootfsInstaller.isRootfsInstalled()
+                        isInstallingRootfs = false
+                        statusMessage = if (ext.isSuccess) {
+                            "Installed ${selectedDistro.displayName} rootfs."
+                        } else {
+                            "Extract failed: ${ext.exceptionOrNull()?.message}"
+                        }
+                        snackbarHostState.showSnackbar(statusMessage)
+                        rescanApps()
                     }
                 },
                 onCopyStartCommand = {
@@ -323,7 +453,7 @@ private fun TerminalTab(
     log: String,
     commandInput: String,
     onCommandInputChange: (String) -> Unit,
-    onQueueCommand: () -> Unit,
+    onRunCommand: () -> Unit,
     onCopyLog: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -356,7 +486,7 @@ private fun TerminalTab(
             modifier = Modifier.fillMaxWidth(),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onQueueCommand) { Text("Queue Command") }
+            Button(onClick = onRunCommand) { Text("Run") }
             OutlinedButton(onClick = onCopyLog) { Text("Copy Log") }
         }
     }
@@ -365,6 +495,8 @@ private fun TerminalTab(
 @Composable
 private fun SetupTab(
     rootAvailable: Boolean,
+    rootfsInstalled: Boolean,
+    isInstallingRootfs: Boolean,
     selectedMode: RuntimeMode,
     onSelectMode: (RuntimeMode) -> Unit,
     selectedDistro: DistroId,
@@ -374,6 +506,7 @@ private fun SetupTab(
     config: com.antigravity.android.core.ContainerConfig,
     statusMessage: String,
     onPrepareLayout: () -> Unit,
+    onDownloadAndInstallRootfs: () -> Unit,
     onCopyStartCommand: () -> Unit,
     onCopyVncInstallCommand: () -> Unit,
     modifier: Modifier = Modifier,
@@ -392,7 +525,8 @@ private fun SetupTab(
     ) {
         Text("Setup", style = MaterialTheme.typography.headlineSmall)
         Text(
-            text = if (rootAvailable) "Root detected — Chroot auto-selected." else "No root detected — using PRoot.",
+            text = (if (rootAvailable) "Root detected — Chroot auto-selected." else "No root detected — using PRoot.") +
+                if (rootfsInstalled) " • Rootfs installed" else " • Rootfs not installed",
             style = MaterialTheme.typography.bodySmall,
         )
 
@@ -464,10 +598,16 @@ private fun SetupTab(
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onPrepareLayout) { Text("Prepare Layout") }
-            OutlinedButton(onClick = onCopyStartCommand) { Text("Copy Start") }
+            Button(
+                onClick = onDownloadAndInstallRootfs,
+                enabled = !isInstallingRootfs,
+            ) {
+                Text(if (isInstallingRootfs) "Installing…" else "Install Rootfs")
+            }
         }
-        OutlinedButton(onClick = onCopyVncInstallCommand) {
-            Text("Copy Openbox/VNC Install Command")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onCopyStartCommand) { Text("Copy Start") }
+            OutlinedButton(onClick = onCopyVncInstallCommand) { Text("Copy Openbox/VNC") }
         }
     }
 }

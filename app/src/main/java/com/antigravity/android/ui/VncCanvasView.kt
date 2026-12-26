@@ -1,5 +1,6 @@
 package com.antigravity.android.ui
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -23,14 +24,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.antigravity.android.core.vnc.RfbFramebuffer
 import com.antigravity.android.core.vnc.VncConnectionState
 
 /**
- * Embedded VNC/RFB canvas placeholder wired for framebuffer rendering and pointer events.
- * Displays the live Openbox desktop stream when connected, and provides Start/Stop/External controls.
+ * Embedded VNC/RFB canvas that renders live [RfbFramebuffer] updates from [RfbClient]
+ * and forwards pointer taps back to the Openbox desktop session.
  */
 @Composable
 fun VncCanvasScreen(
@@ -38,12 +43,25 @@ fun VncCanvasScreen(
     vncHost: String,
     vncPort: Int,
     resolution: String,
+    framebuffer: RfbFramebuffer? = null,
+    onPointerTap: (x: Int, y: Int) -> Unit = { _, _ -> },
     onStartDesktop: () -> Unit,
     onStopDesktop: () -> Unit,
     onOpenExternalVnc: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var lastTap by remember { mutableStateOf<Offset?>(null) }
+
+    val imageBitmap = remember(framebuffer) {
+        framebuffer?.let { fb ->
+            if (fb.width > 0 && fb.height > 0 && fb.pixels.size == fb.width * fb.height) {
+                Bitmap.createBitmap(fb.pixels, fb.width, fb.height, Bitmap.Config.ARGB_8888)
+                    .asImageBitmap()
+            } else {
+                null
+            }
+        }
+    }
 
     Column(
         modifier = modifier
@@ -74,33 +92,48 @@ fun VncCanvasScreen(
                 .weight(1f)
                 .fillMaxWidth()
                 .background(Color(0xFF141820))
-                .pointerInput(state) {
+                .pointerInput(state, framebuffer) {
                     detectTapGestures { offset ->
                         lastTap = offset
+                        if (framebuffer != null && size.width > 0 && size.height > 0) {
+                            val remoteX = ((offset.x / size.width) * framebuffer.width).toInt()
+                            val remoteY = ((offset.y / size.height) * framebuffer.height).toInt()
+                            onPointerTap(remoteX, remoteY)
+                        }
                     }
                 },
             contentAlignment = Alignment.Center,
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                // Subtle grid backdrop representing the RFB framebuffer viewport.
-                val step = 48.dp.toPx()
-                val gridColor = Color(0xFF1F2633)
-                var x = 0f
-                while (x < size.width) {
-                    drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
-                    x += step
+                if (imageBitmap != null) {
+                    drawImage(
+                        image = imageBitmap,
+                        dstOffset = IntOffset.Zero,
+                        dstSize = IntSize(size.width.toInt(), size.height.toInt()),
+                    )
+                } else {
+                    // Subtle grid backdrop when waiting for the RFB framebuffer stream.
+                    val step = 48.dp.toPx()
+                    val gridColor = Color(0xFF1F2633)
+                    var x = 0f
+                    while (x < size.width) {
+                        drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+                        x += step
+                    }
+                    var y = 0f
+                    while (y < size.height) {
+                        drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+                        y += step
+                    }
                 }
-                var y = 0f
-                while (y < size.height) {
-                    drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
-                    y += step
-                }
-                lastTap?.let { tap ->
-                    drawCircle(color = Color(0xFF4F8EF7), radius = 10f, center = tap)
+                if (imageBitmap == null) {
+                    lastTap?.let { tap ->
+                        drawCircle(color = Color(0xFF4F8EF7), radius = 10f, center = tap)
+                    }
                 }
             }
 
-            if (state != VncConnectionState.CONNECTED) {
+            if (state != VncConnectionState.CONNECTED && imageBitmap == null) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
