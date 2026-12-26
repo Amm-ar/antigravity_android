@@ -16,7 +16,10 @@ object CommandBuilder {
     /**
      * Generates the shell command to start the Linux environment using the configured [RuntimeMode].
      */
-    fun buildStartCommand(config: ContainerConfig, guestCommand: String = "/bin/bash -l"): String {
+    fun buildStartCommand(
+        config: ContainerConfig,
+        guestCommand: String = config.distroProfile.defaultShell,
+    ): String {
         config.validate().getOrThrow()
         return when (config.mode) {
             RuntimeMode.PROOT -> buildProotCommand(config, guestCommand)
@@ -27,7 +30,10 @@ object CommandBuilder {
     /**
      * Generates a PRoot command that requires no root privileges.
      */
-    fun buildProotCommand(config: ContainerConfig, guestCommand: String = "/bin/bash -l"): String {
+    fun buildProotCommand(
+        config: ContainerConfig,
+        guestCommand: String = config.distroProfile.defaultShell,
+    ): String {
         val parts = mutableListOf(
             "proot",
             "--link2symlink",
@@ -56,13 +62,22 @@ object CommandBuilder {
     /**
      * Generates a rooted chroot command that bind-mounts the hybrid directories and enters the rootfs.
      */
-    fun buildChrootCommand(config: ContainerConfig, guestCommand: String = "/bin/bash -l"): String {
+    fun buildChrootCommand(
+        config: ContainerConfig,
+        guestCommand: String = config.distroProfile.defaultShell,
+    ): String {
         val rootfs = config.rootfsPath.trimEnd('/')
         val mountLines = config.resolvedMounts().map { mount ->
             val target = "$rootfs${mount.guestPath}"
-            val flags = if (mount.readOnly) "--bind -o ro" else "--bind"
-            "mkdir -p ${shellQuote(target)} && mount $flags ${shellQuote(mount.hostPath)} ${shellQuote(target)}"
+            val bindCmd = "mkdir -p ${shellQuote(target)} && mount --bind ${shellQuote(mount.hostPath)} ${shellQuote(target)}"
+            if (mount.readOnly) {
+                "$bindCmd && mount -o remount,bind,ro ${shellQuote(target)}"
+            } else {
+                bindCmd
+            }
         }
+        val shmTarget = "$rootfs/dev/shm"
+        val shmLine = "mkdir -p ${shellQuote(shmTarget)} && mount -t tmpfs -o size=256M tmpfs ${shellQuote(shmTarget)}"
         val enterLine = buildString {
             append("chroot ")
             append(shellQuote(rootfs))
@@ -74,7 +89,17 @@ object CommandBuilder {
             append(" TERM=xterm-256color ")
             append(guestCommand)
         }
-        return (mountLines + enterLine).joinToString(" && ")
+        return (mountLines + shmLine + enterLine).joinToString(" && ")
+    }
+
+    /**
+     * Generates a cleanup command that unmounts chroot bind mounts in reverse order.
+     */
+    fun buildChrootUmountCommand(config: ContainerConfig): String {
+        val rootfs = config.rootfsPath.trimEnd('/')
+        val shmTarget = "$rootfs/dev/shm"
+        val targets = listOf(shmTarget) + config.resolvedMounts().reversed().map { "$rootfs${it.guestPath}" }
+        return targets.joinToString("; ") { "umount -l ${shellQuote(it)} 2>/dev/null || true" }
     }
 
     /**
@@ -83,7 +108,7 @@ object CommandBuilder {
      */
     fun buildDesktopAppCommand(
         binaryPath: String,
-        display: String = ":0",
+        display: String = ":1",
         extraArgs: List<String> = emptyList(),
     ): String {
         val args = mutableListOf(
@@ -96,8 +121,8 @@ object CommandBuilder {
         return args.joinToString(" ")
     }
 
-    private fun shellQuote(value: String): String {
-        return if (value.all { it.isLetterOrDigit() || it in "/._-:=" }) {
+    internal fun shellQuote(value: String): String {
+        return if (value.isNotEmpty() && value.all { it.isLetterOrDigit() || it in "/._-:=" }) {
             value
         } else {
             "'" + value.replace("'", "'\"'\"'") + "'"

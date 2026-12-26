@@ -54,11 +54,17 @@ data class ContainerConfig(
     val privateHomePath: String,
     val sharedProjectsHostPath: String = "/storage/emulated/0/Projects",
     val username: String = "user",
-    val display: String = ":0",
+    val display: String = ":1",
     val mode: RuntimeMode = RuntimeMode.PROOT,
+    val distro: DistroId = DistroId.ALPINE,
+    val vncPort: Int = 5901,
+    val vncResolution: String = "1280x720",
     val dnsServers: List<String> = listOf("1.1.1.1", "8.8.8.8"),
     val extraMounts: List<BindMount> = emptyList(),
 ) {
+    val distroProfile: DistroProfile
+        get() = DistroProfile.forId(distro)
+
     val guestHomePath: String
         get() = "/home/$username"
 
@@ -71,6 +77,7 @@ data class ContainerConfig(
     fun resolvedMounts(): List<BindMount> {
         val baseMounts = listOf(
             BindMount(hostPath = "/dev", guestPath = "/dev"),
+            BindMount(hostPath = "/dev/pts", guestPath = "/dev/pts"),
             BindMount(hostPath = "/proc", guestPath = "/proc"),
             BindMount(hostPath = "/sys", guestPath = "/sys"),
             BindMount(hostPath = privateHomePath, guestPath = guestHomePath),
@@ -86,6 +93,10 @@ data class ContainerConfig(
         if (username.isBlank() || username.contains("/")) {
             return Result.failure(IllegalArgumentException("Invalid username: $username"))
         }
+        if (vncPort !in 1..65535) {
+            return Result.failure(IllegalArgumentException("Invalid VNC port: $vncPort"))
+        }
+        val seenGuestPaths = mutableSetOf<String>()
         for (mount in resolvedMounts()) {
             mount.validate().getOrElse { return Result.failure(it) }
             if (mount.isUnsafeSharedStorageAsHome(username)) {
@@ -94,6 +105,12 @@ data class ContainerConfig(
                         "Refusing to mount shared storage (${mount.hostPath}) directly as ${mount.guestPath}; " +
                             "use a subfolder like $guestProjectsPath instead."
                     )
+                )
+            }
+            val normalizedGuest = mount.guestPath.trimEnd('/').ifEmpty { "/" }
+            if (!seenGuestPaths.add(normalizedGuest)) {
+                return Result.failure(
+                    IllegalArgumentException("Duplicate guest mount path: ${mount.guestPath}")
                 )
             }
         }

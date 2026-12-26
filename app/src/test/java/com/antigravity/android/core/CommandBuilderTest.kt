@@ -62,6 +62,47 @@ class CommandBuilderTest {
     }
 
     @Test
+    fun `validation rejects duplicate guest mount paths`() {
+        val dupConfig = sampleConfig().copy(
+            extraMounts = listOf(BindMount("/data/local/tmp/other", "/dev/pts"))
+        )
+        val result = dupConfig.validate()
+        assertFalse(result.isSuccess)
+        assertTrue(result.exceptionOrNull()?.message?.contains("Duplicate guest mount path") == true)
+    }
+
+    @Test
+    fun `chroot readOnly bind mount uses remount bind ro`() {
+        val roConfig = sampleConfig(RuntimeMode.CHROOT).copy(
+            extraMounts = listOf(BindMount("/data/local/ro", "/mnt/ro", readOnly = true))
+        )
+        val cmd = CommandBuilder.buildStartCommand(roConfig)
+        assertTrue(cmd.contains("mount -o remount,bind,ro /data/user/0/com.antigravity.android/files/rootfs/mnt/ro"))
+        assertTrue(cmd.contains("mount -t tmpfs -o size=256M tmpfs /data/user/0/com.antigravity.android/files/rootfs/dev/shm"))
+    }
+
+    @Test
+    fun `chroot umount command reverses mounts`() {
+        val cmd = CommandBuilder.buildChrootUmountCommand(sampleConfig(RuntimeMode.CHROOT))
+        assertTrue(cmd.contains("umount -l /data/user/0/com.antigravity.android/files/rootfs/dev/shm"))
+        assertTrue(cmd.contains("umount -l /data/user/0/com.antigravity.android/files/rootfs/home/user/projects"))
+    }
+
+    @Test
+    fun `distro profiles default to alpine with apk and openbox`() {
+        assertEquals(DistroId.ALPINE, sampleConfig().distro)
+        assertEquals("apk add --no-cache git", DistroProfile.ALPINE.buildInstallCommand("git"))
+        assertTrue(DistroProfile.ALPINE.openboxVncInstallCommand.contains("openbox"))
+        assertTrue(DistroProfile.UBUNTU.openboxVncInstallCommand.contains("openbox"))
+    }
+
+    @Test
+    fun `root checker recommends chroot when root is available`() {
+        assertEquals(RuntimeMode.CHROOT, RootChecker.recommendedMode(rootAvailable = true))
+        assertEquals(RuntimeMode.PROOT, RootChecker.recommendedMode(rootAvailable = false))
+    }
+
+    @Test
     fun `buildResolvConf falls back to default DNS servers when empty`() {
         val content = CommandBuilder.buildResolvConf(emptyList())
         assertEquals("nameserver 1.1.1.1\nnameserver 8.8.8.8\n", content)
