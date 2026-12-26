@@ -53,6 +53,7 @@ import com.antigravity.android.core.apps.InstalledApp
 import com.antigravity.android.core.runtime.InteractiveTerminalSession
 import com.antigravity.android.core.runtime.ProcessOutput
 import com.antigravity.android.core.runtime.ProcessRunner
+import com.antigravity.android.core.runtime.ProotResolver
 import com.antigravity.android.core.runtime.RootfsInstaller
 import com.antigravity.android.core.vnc.RfbClient
 import com.antigravity.android.core.vnc.RfbFramebuffer
@@ -98,6 +99,12 @@ private fun NeonDeckApp(envManager: EnvironmentManager) {
     val snackbarHostState = remember { SnackbarHostState() }
 
     val rootAvailable = remember { RootChecker.isRootAvailable() }
+    val prootBinary = remember {
+        ProotResolver.resolve(
+            nativeLibraryDir = context.applicationInfo.nativeLibraryDir,
+            filesDir = context.filesDir,
+        )
+    }
     val processRunner = remember { ProcessRunner() }
     val terminalSession = remember { InteractiveTerminalSession() }
     val rootfsInstaller = remember(envManager) { RootfsInstaller(envManager.rootfsDir) }
@@ -195,12 +202,23 @@ private fun NeonDeckApp(envManager: EnvironmentManager) {
         }
     }
 
-    fun startVncSession() {
-        vncJob?.cancel()
-        val startCmd = CommandBuilder.buildStartCommand(
+    fun buildLaunchCmd(guestCommand: String): String? {
+        if (selectedMode == RuntimeMode.PROOT && prootBinary == null) {
+            val msg = "PRoot binary not found. Switch to Chroot (Root) in Settings or bundle libproot.so."
+            statusMessage = msg
+            scope.launch { snackbarHostState.showSnackbar(msg) }
+            return null
+        }
+        return CommandBuilder.buildStartCommand(
             config,
-            guestCommand = VncServerManager.buildStartSessionCommand(config),
+            guestCommand = guestCommand,
+            prootBinary = prootBinary ?: "proot",
         )
+    }
+
+    fun startVncSession() {
+        val startCmd = buildLaunchCmd(VncServerManager.buildStartSessionCommand(config)) ?: return
+        vncJob?.cancel()
         vncState = VncConnectionState.STARTING
         runOneOff(startCmd)
 

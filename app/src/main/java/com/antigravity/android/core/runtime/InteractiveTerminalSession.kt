@@ -105,6 +105,18 @@ class InteractiveTerminalSession(
         writeRaw("\u0004")
     }
 
+    fun sendCtrlL() {
+        clear()
+        writeRaw("\u000C")
+    }
+
+    fun sendArrowUp() = writeRaw("\u001B[A")
+    fun sendArrowDown() = writeRaw("\u001B[B")
+    fun sendArrowRight() = writeRaw("\u001B[C")
+    fun sendArrowLeft() = writeRaw("\u001B[D")
+    fun sendHome() = writeRaw("\u001B[H")
+    fun sendEnd() = writeRaw("\u001B[F")
+
     fun sendTab() {
         writeRaw("\t")
     }
@@ -140,12 +152,16 @@ class InteractiveTerminalSession(
         }
     }
 
-    private fun appendLine(line: String) {
+    private fun appendLine(rawLine: String) {
+        if (AnsiParser.isClearScreen(rawLine)) {
+            _lines.value = emptyList()
+        }
+        val cleaned = AnsiParser.applyCarriageReturn(AnsiParser.stripAnsi(rawLine))
         val current = _lines.value
         _lines.value = if (current.size >= maxLines) {
-            current.drop(current.size - maxLines + 1) + line
+            current.drop(current.size - maxLines + 1) + cleaned
         } else {
-            current + line
+            current + cleaned
         }
     }
 }

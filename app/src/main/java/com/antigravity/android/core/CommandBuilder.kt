@@ -19,10 +19,11 @@ object CommandBuilder {
     fun buildStartCommand(
         config: ContainerConfig,
         guestCommand: String = config.distroProfile.defaultShell,
+        prootBinary: String = "proot",
     ): String {
         config.validate().getOrThrow()
         return when (config.mode) {
-            RuntimeMode.PROOT -> buildProotCommand(config, guestCommand)
+            RuntimeMode.PROOT -> buildProotCommand(config, guestCommand, prootBinary)
             RuntimeMode.CHROOT -> buildChrootCommand(config, guestCommand)
         }
     }
@@ -33,9 +34,10 @@ object CommandBuilder {
     fun buildProotCommand(
         config: ContainerConfig,
         guestCommand: String = config.distroProfile.defaultShell,
+        prootBinary: String = "proot",
     ): String {
         val parts = mutableListOf(
-            "proot",
+            shellQuote(prootBinary),
             "--link2symlink",
             "-0",
             "-r", shellQuote(config.rootfsPath),
