@@ -1,0 +1,11 @@
+<resources>
+    <style name="Theme.NeonDeck" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/nd_obsidian</item>
+        <item name="android:colorBackground">@color/nd_obsidian</item>
+        <item name="android:statusBarColor">@color/nd_slate</item>
+        <item name="android:navigationBarColor">@color/nd_slate</item>
+        <item name="android:textColorPrimary">@color/nd_ice</item>
+        <item name="android:textColorSecondary">@color/nd_muted</item>
+        <item name="android:colorAccent">@color/nd_cyan</item>
+    </style>
+</resources>

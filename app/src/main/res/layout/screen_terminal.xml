@@ -1,0 +1,252 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingBottom="8dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:text="NEON//SHELL"
+            android:textColor="@color/nd_ice"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/term_status_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_badge_neon"
+            android:fontFamily="monospace"
+            android:paddingStart="6dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="6dp"
+            android:paddingBottom="2dp"
+            android:text="IDLE"
+            android:textColor="@color/nd_lime"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <Button
+            android:id="@+id/btn_term_start"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:background="@drawable/bg_btn_cyan"
+            android:fontFamily="monospace"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="START"
+            android:textColor="@color/nd_obsidian"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btn_term_stop"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_btn_danger"
+            android:fontFamily="monospace"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="STOP"
+            android:textColor="@color/nd_crimson"
+            android:textSize="10sp"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/btn_term_clear"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_btn_outline"
+            android:fontFamily="monospace"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="CLR"
+            android:textColor="@color/nd_cyan"
+            android:textSize="10sp" />
+    </LinearLayout>
+
+    <ScrollView
+        android:id="@+id/term_scroll"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="@drawable/bg_card_neon"
+        android:padding="10dp">
+
+        <TextView
+            android:id="@+id/term_output"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:text="NEON//DECK interactive shell ready."
+            android:textColor="@color/nd_ice"
+            android:textIsSelectable="true"
+            android:textSize="12sp" />
+    </ScrollView>
+
+    <!-- Quick Keys Toolbar -->
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/key_tab"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_btn_outline"
+                android:fontFamily="monospace"
+                android:minWidth="48dp"
+                android:text="TAB"
+                android:textColor="@color/nd_cyan"
+                android:textSize="10sp" />
+
+            <Button
+                android:id="@+id/key_ctrl_c"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_btn_outline"
+                android:fontFamily="monospace"
+                android:minWidth="48dp"
+                android:text="CTRL+C"
+                android:textColor="@color/nd_magenta"
+                android:textSize="10sp" />
+
+            <Button
+                android:id="@+id/key_ctrl_d"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_btn_outline"
+                android:fontFamily="monospace"
+                android:minWidth="48dp"
+                android:text="CTRL+D"
+                android:textColor="@color/nd_cyan"
+                android:textSize="10sp" />
+
+            <Button
+                android:id="@+id/key_ctrl_l"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_btn_outline"
+                android:fontFamily="monospace"
+                android:minWidth="48dp"
+                android:text="CTRL+L"
+                android:textColor="@color/nd_cyan"
+                android:textSize="10sp" />
+
+            <Button
+                android:id="@+id/key_esc"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_btn_outline"
+                android:fontFamily="monospace"
+                android:minWidth="48dp"
+                android:text="ESC"
+                android:textColor="@color/nd_cyan"
+                android:textSize="10sp" />
+
+            <Button
+                android:id="@+id/key_up"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_btn_outline"
+                android:fontFamily="monospace"
+                android:minWidth="40dp"
+                android:text="↑"
+                android:textColor="@color/nd_cyan"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/key_down"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_btn_outline"
+                android:fontFamily="monospace"
+                android:minWidth="40dp"
+                android:text="↓"
+                android:textColor="@color/nd_cyan"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/key_copy"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:background="@drawable/bg_btn_outline"
+                android:fontFamily="monospace"
+                android:minWidth="52dp"
+                android:text="COPY"
+                android:textColor="@color/nd_lime"
+                android:textSize="10sp" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
+    <!-- Input Bar -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <EditText
+            android:id="@+id/term_input"
+            android:layout_width="0dp"
+            android:layout_height="42dp"
+            android:layout_marginEnd="8dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_input_neon"
+            android:fontFamily="monospace"
+            android:hint="Enter command…"
+            android:imeOptions="actionSend"
+            android:inputType="textNoSuggestions"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:singleLine="true"
+            android:textColor="@color/nd_ice"
+            android:textColorHint="@color/nd_muted"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btn_term_send"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:background="@drawable/bg_btn_cyan"
+            android:fontFamily="monospace"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:text="SEND"
+            android:textColor="@color/nd_obsidian"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+</LinearLayout>

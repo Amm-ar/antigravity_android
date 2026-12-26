@@ -1,0 +1,204 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/nd_obsidian"
+    android:orientation="vertical">
+
+    <!-- Top App Bar -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:background="@color/nd_slate"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp">
+
+        <ImageView
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:contentDescription="@string/app_name"
+            android:src="@drawable/ic_launcher_neondeck" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1"
+            android:fontFamily="monospace"
+            android:letterSpacing="0.08"
+            android:text="NEON//DECK"
+            android:textColor="@color/nd_cyan"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/top_mode_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_badge_neon"
+            android:fontFamily="monospace"
+            android:paddingStart="8dp"
+            android:paddingTop="3dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="3dp"
+            android:text="PROOT"
+            android:textColor="@color/nd_cyan"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Cyan Accent Divider -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/nd_outline" />
+
+    <!-- Screen Container -->
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <include
+            android:id="@+id/screen_apps"
+            layout="@layout/screen_apps" />
+
+        <include
+            android:id="@+id/screen_desktop"
+            layout="@layout/screen_desktop"
+            android:visibility="gone" />
+
+        <include
+            android:id="@+id/screen_terminal"
+            layout="@layout/screen_terminal"
+            android:visibility="gone" />
+
+        <include
+            android:id="@+id/screen_settings"
+            layout="@layout/screen_settings"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <!-- Top Divider for Bottom Navbar -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/nd_outline" />
+
+    <!-- Custom Bottom Navigation Bar -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="60dp"
+        android:background="@color/nd_slate"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:id="@+id/nav_apps"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <View
+                android:id="@+id/ind_apps"
+                android:layout_width="32dp"
+                android:layout_height="2dp"
+                android:layout_marginBottom="6dp"
+                android:background="@color/nd_cyan" />
+
+            <TextView
+                android:id="@+id/lbl_apps"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:letterSpacing="0.06"
+                android:text="APPS"
+                android:textColor="@color/nd_cyan"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/nav_desktop"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <View
+                android:id="@+id/ind_desktop"
+                android:layout_width="32dp"
+                android:layout_height="2dp"
+                android:layout_marginBottom="6dp"
+                android:background="@android:color/transparent" />
+
+            <TextView
+                android:id="@+id/lbl_desktop"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:letterSpacing="0.06"
+                android:text="DESKTOP"
+                android:textColor="@color/nd_muted"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/nav_terminal"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <View
+                android:id="@+id/ind_terminal"
+                android:layout_width="32dp"
+                android:layout_height="2dp"
+                android:layout_marginBottom="6dp"
+                android:background="@android:color/transparent" />
+
+            <TextView
+                android:id="@+id/lbl_terminal"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:letterSpacing="0.06"
+                android:text="SHELL"
+                android:textColor="@color/nd_muted"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/nav_settings"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <View
+                android:id="@+id/ind_settings"
+                android:layout_width="32dp"
+                android:layout_height="2dp"
+                android:layout_marginBottom="6dp"
+                android:background="@android:color/transparent" />
+
+            <TextView
+                android:id="@+id/lbl_settings"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:letterSpacing="0.06"
+                android:text="CONFIG"
+                android:textColor="@color/nd_muted"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

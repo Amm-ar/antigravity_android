@@ -1,0 +1,13 @@
+<resources>
+    <color name="nd_obsidian">#080B12</color>
+    <color name="nd_slate">#0F1420</color>
+    <color name="nd_panel">#171F30</color>
+    <color name="nd_cyan">#00F0FF</color>
+    <color name="nd_cyan_dim">#002D33</color>
+    <color name="nd_magenta">#FF2A85</color>
+    <color name="nd_lime">#A8FF00</color>
+    <color name="nd_crimson">#FF3B5C</color>
+    <color name="nd_ice">#E6F1FF</color>
+    <color name="nd_muted">#8EA4C8</color>
+    <color name="nd_outline">#26354D</color>
+</resources>
