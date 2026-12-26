@@ -1,0 +1,151 @@
+package com.antigravity.android.core.runtime
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.io.BufferedReader
+import java.io.BufferedWriter
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+
+enum class TerminalSessionState(val label: String) {
+    IDLE("IDLE"),
+    RUNNING("LIVE"),
+    EXITED("EXITED"),
+    ERROR("ERROR"),
+}
+
+/**
+ * Manages a persistent interactive shell process (`sh` or `su`) with live stdin/stdout streaming,
+ * control character sending, and command history.
+ */
+class InteractiveTerminalSession(
+    private val maxLines: Int = 600,
+) {
+    private var process: Process? = null
+    private var writer: BufferedWriter? = null
+    private var readerJob: Job? = null
+
+    private val _state = MutableStateFlow(TerminalSessionState.IDLE)
+    val state: StateFlow<TerminalSessionState> = _state.asStateFlow()
+
+    private val _lines = MutableStateFlow<List<String>>(listOf("NEON//DECK interactive shell ready."))
+    val lines: StateFlow<List<String>> = _lines.asStateFlow()
+
+    private val _history = MutableStateFlow<List<String>>(emptyList())
+    val history: StateFlow<List<String>> = _history.asStateFlow()
+
+    fun start(scope: CoroutineScope, asRoot: Boolean, initCommand: String? = null) {
+        stop()
+        val cmd = if (asRoot) listOf("su") else listOf("sh")
+        val proc = try {
+            ProcessBuilder(cmd)
+                .redirectErrorStream(true)
+                .start()
+        } catch (e: Exception) {
+            _state.value = TerminalSessionState.ERROR
+            appendLine("[error: failed to start shell — ${e.message}]")
+            return
+        }
+
+        process = proc
+        writer = BufferedWriter(OutputStreamWriter(proc.outputStream))
+        _state.value = TerminalSessionState.RUNNING
+        appendLine("[session started: ${cmd.joinToString(" ")}]")
+
+        readerJob = scope.launch(Dispatchers.IO) {
+            try {
+                BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
+                    while (isActive) {
+                        val line = reader.readLine() ?: break
+                        appendLine(line)
+                    }
+                }
+                val code = proc.waitFor()
+                _state.value = TerminalSessionState.EXITED
+                appendLine("[session exited with code $code]")
+            } catch (e: Exception) {
+                if (isActive) {
+                    _state.value = TerminalSessionState.ERROR
+                    appendLine("[stream error: ${e.message}]")
+                }
+            }
+        }
+
+        if (!initCommand.isNullOrBlank()) {
+            sendCommand(initCommand)
+        }
+    }
+
+    fun sendCommand(command: String) {
+        val trimmed = command.trimEnd()
+        if (trimmed.isNotEmpty()) {
+            _history.value = (_history.value + trimmed).takeLast(50)
+        }
+        appendLine("$ $trimmed")
+        writeRaw("$trimmed\n")
+    }
+
+    fun sendRaw(sequence: String) {
+        writeRaw(sequence)
+    }
+
+    fun sendCtrlC() {
+        appendLine("^C")
+        writeRaw("\u0003")
+    }
+
+    fun sendCtrlD() {
+        appendLine("^D")
+        writeRaw("\u0004")
+    }
+
+    fun sendTab() {
+        writeRaw("\t")
+    }
+
+    fun sendEscape() {
+        writeRaw("\u001B")
+    }
+
+    fun clear() {
+        _lines.value = listOf("[buffer cleared]")
+    }
+
+    fun stop() {
+        readerJob?.cancel()
+        readerJob = null
+        runCatching { writer?.close() }
+        runCatching { process?.destroy() }
+        writer = null
+        process = null
+        if (_state.value == TerminalSessionState.RUNNING) {
+            _state.value = TerminalSessionState.EXITED
+        }
+    }
+
+    private fun writeRaw(data: String) {
+        val w = writer ?: return
+        runCatching {
+            w.write(data)
+            w.flush()
+        }.onFailure { e ->
+            _state.value = TerminalSessionState.ERROR
+            appendLine("[write error: ${e.message}]")
+        }
+    }
+
+    private fun appendLine(line: String) {
+        val current = _lines.value
+        _lines.value = if (current.size >= maxLines) {
+            current.drop(current.size - maxLines + 1) + line
+        } else {
+            current + line
+        }
+    }
+}

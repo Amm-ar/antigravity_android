@@ -14,24 +14,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -39,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,12 +45,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.antigravity.android.core.CommandBuilder
 import com.antigravity.android.core.DistroId
-import com.antigravity.android.core.DistroProfile
 import com.antigravity.android.core.EnvironmentManager
 import com.antigravity.android.core.RootChecker
 import com.antigravity.android.core.RuntimeMode
 import com.antigravity.android.core.apps.AppRegistry
 import com.antigravity.android.core.apps.InstalledApp
+import com.antigravity.android.core.runtime.InteractiveTerminalSession
 import com.antigravity.android.core.runtime.ProcessOutput
 import com.antigravity.android.core.runtime.ProcessRunner
 import com.antigravity.android.core.runtime.RootfsInstaller
@@ -64,7 +58,12 @@ import com.antigravity.android.core.vnc.RfbClient
 import com.antigravity.android.core.vnc.RfbFramebuffer
 import com.antigravity.android.core.vnc.VncConnectionState
 import com.antigravity.android.core.vnc.VncServerManager
+import com.antigravity.android.ui.EnvStats
+import com.antigravity.android.ui.InstallPhase
+import com.antigravity.android.ui.SetupScreen
+import com.antigravity.android.ui.TerminalScreen
 import com.antigravity.android.ui.VncCanvasScreen
+import com.antigravity.android.ui.theme.NeonDeckTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -77,7 +76,7 @@ private enum class AppTab(val label: String) {
     APPS("Apps"),
     DESKTOP("Desktop"),
     TERMINAL("Terminal"),
-    SETUP("Setup"),
+    SETUP("Settings"),
 }
 
 class MainActivity : ComponentActivity() {
@@ -85,59 +84,100 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val envManager = EnvironmentManager(filesDir)
         setContent {
-            MaterialTheme {
-                AntigravityApp(envManager = envManager)
+            NeonDeckTheme {
+                NeonDeckApp(envManager = envManager)
             }
         }
     }
 }
 
 @Composable
-private fun AntigravityApp(envManager: EnvironmentManager) {
+private fun NeonDeckApp(envManager: EnvironmentManager) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
     val rootAvailable = remember { RootChecker.isRootAvailable() }
     val processRunner = remember { ProcessRunner() }
+    val terminalSession = remember { InteractiveTerminalSession() }
     val rootfsInstaller = remember(envManager) { RootfsInstaller(envManager.rootfsDir) }
     val rfbClient = remember { RfbClient(host = "127.0.0.1", port = 5901) }
+
+    val termState by terminalSession.state.collectAsState()
+    val termLines by terminalSession.lines.collectAsState()
+    val termHistory by terminalSession.history.collectAsState()
 
     var activeTab by remember { mutableStateOf(AppTab.APPS) }
     var selectedMode by remember { mutableStateOf(RootChecker.recommendedMode(rootAvailable)) }
     var selectedDistro by remember { mutableStateOf(DistroId.ALPINE) }
+    var username by remember { mutableStateOf("user") }
     var sharedProjectsPath by remember { mutableStateOf("/storage/emulated/0/Projects") }
+    var dnsInput by remember { mutableStateOf("1.1.1.1, 8.8.8.8") }
+    var vncPortInput by remember { mutableStateOf("5901") }
+    var vncResolution by remember { mutableStateOf("1280x720") }
+
     var statusMessage by remember { mutableStateOf("Ready. Auto-selected ${selectedMode.displayName}.") }
     var rootfsInstalled by remember { mutableStateOf(rootfsInstaller.isRootfsInstalled()) }
-    var isInstallingRootfs by remember { mutableStateOf(false) }
+    var envStats by remember { mutableStateOf(EnvStats()) }
+    var installPhase by remember { mutableStateOf(InstallPhase.IDLE) }
+    var installProgress by remember { mutableStateOf<Float?>(null) }
+    var installMessage by remember { mutableStateOf("") }
 
     var vncState by remember { mutableStateOf(VncConnectionState.STOPPED) }
     var vncFramebuffer by remember { mutableStateOf<RfbFramebuffer?>(null) }
     var vncJob by remember { mutableStateOf<Job?>(null) }
 
-    var terminalLog by remember { mutableStateOf("Antigravity Android shell log ready.\n") }
-    var terminalInput by remember { mutableStateOf("") }
     var installedApps by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
 
-    val config = remember(selectedMode, selectedDistro, sharedProjectsPath) {
+    val parsedDns = remember(dnsInput) {
+        dnsInput.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    }
+    val parsedVncPort = remember(vncPortInput) {
+        vncPortInput.toIntOrNull()?.takeIf { it in 1..65535 } ?: 5901
+    }
+
+    val config = remember(selectedMode, selectedDistro, username, sharedProjectsPath, parsedDns, parsedVncPort, vncResolution) {
         envManager.defaultConfig(
             mode = selectedMode,
             sharedProjectsHostPath = sharedProjectsPath.trim(),
-        ).copy(distro = selectedDistro)
+        ).copy(
+            distro = selectedDistro,
+            username = username.trim().ifEmpty { "user" },
+            dnsServers = parsedDns,
+            vncPort = parsedVncPort,
+            vncResolution = vncResolution,
+        )
     }
 
     val appRegistry = remember(envManager) {
         AppRegistry(envManager.rootfsDir, envManager.privateHomeDir)
     }
 
-    fun executeInShell(command: String, asRoot: Boolean = selectedMode == RuntimeMode.CHROOT) {
-        terminalLog += "\n$ $command\n"
+    fun dirSizeMb(dir: File): Double {
+        if (!dir.exists()) return 0.0
+        val bytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        return bytes / (1024.0 * 1024.0)
+    }
+
+    fun refreshStats() {
+        scope.launch {
+            val stats = withContext(Dispatchers.IO) {
+                EnvStats(
+                    rootfsSizeMb = dirSizeMb(envManager.rootfsDir),
+                    homeSizeMb = dirSizeMb(envManager.privateHomeDir),
+                    projectsExists = File(sharedProjectsPath.trim()).isDirectory,
+                )
+            }
+            rootfsInstalled = rootfsInstaller.isRootfsInstalled()
+            envStats = stats
+        }
+    }
+
+    fun runOneOff(command: String, asRoot: Boolean = selectedMode == RuntimeMode.CHROOT) {
         scope.launch {
             processRunner.run(command, asRoot = asRoot).collect { event ->
-                when (event) {
-                    is ProcessOutput.Line -> terminalLog += "${event.text}\n"
-                    is ProcessOutput.Exited -> terminalLog += "[exited ${event.code}]\n"
-                    is ProcessOutput.Failed -> terminalLog += "[error: ${event.error}]\n"
+                if (event is ProcessOutput.Failed) {
+                    snackbarHostState.showSnackbar("Error: ${event.error}")
                 }
             }
         }
@@ -162,7 +202,7 @@ private fun AntigravityApp(envManager: EnvironmentManager) {
             guestCommand = VncServerManager.buildStartSessionCommand(config),
         )
         vncState = VncConnectionState.STARTING
-        executeInShell(startCmd)
+        runOneOff(startCmd)
 
         vncJob = scope.launch {
             delay(1500)
@@ -186,7 +226,6 @@ private fun AntigravityApp(envManager: EnvironmentManager) {
             } catch (e: Exception) {
                 if (isActive) {
                     vncState = VncConnectionState.ERROR
-                    terminalLog += "[VNC disconnected: ${e.message}]\n"
                 }
             }
         }
@@ -202,15 +241,17 @@ private fun AntigravityApp(envManager: EnvironmentManager) {
             config,
             guestCommand = VncServerManager.buildStopSessionCommand(config),
         )
-        executeInShell(stopCmd)
+        runOneOff(stopCmd)
     }
 
     LaunchedEffect(Unit) {
         rescanApps()
+        refreshStats()
     }
 
     DisposableEffect(Unit) {
         onDispose {
+            terminalSession.stop()
             vncJob?.cancel()
             rfbClient.disconnect()
         }
@@ -244,14 +285,14 @@ private fun AntigravityApp(envManager: EnvironmentManager) {
                 onLaunchApp = { app ->
                     if (app.isTerminal) {
                         val cmd = CommandBuilder.buildStartCommand(config, guestCommand = app.exec)
-                        executeInShell(cmd)
+                        terminalSession.start(scope, asRoot = selectedMode == RuntimeMode.CHROOT, initCommand = cmd)
                         activeTab = AppTab.TERMINAL
                     } else {
                         val cmd = CommandBuilder.buildStartCommand(
                             config,
                             guestCommand = CommandBuilder.buildDesktopAppCommand(app.exec, display = config.display),
                         )
-                        executeInShell(cmd)
+                        runOneOff(cmd)
                         activeTab = AppTab.DESKTOP
                     }
                     scope.launch { snackbarHostState.showSnackbar("Launching ${app.name}") }
@@ -284,32 +325,45 @@ private fun AntigravityApp(envManager: EnvironmentManager) {
                 modifier = Modifier.padding(padding),
             )
 
-            AppTab.TERMINAL -> TerminalTab(
-                log = terminalLog,
-                commandInput = terminalInput,
-                onCommandInputChange = { terminalInput = it },
-                onRunCommand = {
-                    val trimmed = terminalInput.trim()
-                    if (trimmed.isNotEmpty()) {
-                        val wrapped = CommandBuilder.buildStartCommand(config, guestCommand = trimmed)
-                        executeInShell(wrapped)
-                        terminalInput = ""
-                    }
+            AppTab.TERMINAL -> TerminalScreen(
+                state = termState,
+                lines = termLines,
+                history = termHistory,
+                onStartSession = {
+                    terminalSession.start(scope, asRoot = selectedMode == RuntimeMode.CHROOT)
                 },
-                onCopyLog = { copyToClipboard("Terminal log", terminalLog) },
+                onStopSession = { terminalSession.stop() },
+                onSendCommand = { cmd -> terminalSession.sendCommand(cmd) },
+                onCtrlC = { terminalSession.sendCtrlC() },
+                onCtrlD = { terminalSession.sendCtrlD() },
+                onTab = { terminalSession.sendTab() },
+                onEscape = { terminalSession.sendEscape() },
+                onClear = { terminalSession.clear() },
+                onCopyAll = { copyToClipboard("Terminal log", termLines.joinToString("\n")) },
                 modifier = Modifier.padding(padding),
             )
 
-            AppTab.SETUP -> SetupTab(
+            AppTab.SETUP -> SetupScreen(
                 rootAvailable = rootAvailable,
                 rootfsInstalled = rootfsInstalled,
-                isInstallingRootfs = isInstallingRootfs,
+                envStats = envStats,
+                installPhase = installPhase,
+                installProgress = installProgress,
+                installMessage = installMessage,
                 selectedMode = selectedMode,
                 onSelectMode = { selectedMode = it },
                 selectedDistro = selectedDistro,
                 onSelectDistro = { selectedDistro = it },
+                username = username,
+                onUsernameChange = { username = it },
                 sharedProjectsPath = sharedProjectsPath,
                 onSharedProjectsPathChange = { sharedProjectsPath = it },
+                dnsInput = dnsInput,
+                onDnsInputChange = { dnsInput = it },
+                vncPortInput = vncPortInput,
+                onVncPortInputChange = { vncPortInput = it },
+                vncResolution = vncResolution,
+                onVncResolutionChange = { vncResolution = it },
                 config = config,
                 statusMessage = statusMessage,
                 onPrepareLayout = {
@@ -320,45 +374,76 @@ private fun AntigravityApp(envManager: EnvironmentManager) {
                         } else {
                             "Failed: ${result.exceptionOrNull()?.message}"
                         }
+                        refreshStats()
                         snackbarHostState.showSnackbar(statusMessage)
                     }
                 },
-                onDownloadAndInstallRootfs = {
+                onInstallRootfs = {
                     val url = rootfsInstaller.defaultDownloadUrl(
                         distro = selectedDistro,
                         arch = Build.SUPPORTED_ABIS.firstOrNull() ?: "aarch64",
                     )
                     if (url == null) {
-                        statusMessage = "Custom rootfs selected — extract your own tarball into ${envManager.rootfsDir.absolutePath}."
-                        scope.launch { snackbarHostState.showSnackbar(statusMessage) }
-                        return@SetupTab
+                        installPhase = InstallPhase.IDLE
+                        installMessage = "Custom rootfs selected — extract your tarball into ${envManager.rootfsDir.absolutePath}."
+                        scope.launch { snackbarHostState.showSnackbar(installMessage) }
+                        return@SetupScreen
                     }
-                    isInstallingRootfs = true
+                    installPhase = InstallPhase.DOWNLOADING
+                    installProgress = 0f
+                    installMessage = "Starting download…"
                     scope.launch {
                         val archive = File(context.cacheDir, "${selectedDistro.name.lowercase()}-rootfs.tar.gz")
                         val dl = rootfsInstaller.downloadArchive(url, archive) { p ->
-                            statusMessage = p.message
+                            installMessage = p.message
+                            installProgress = p.fraction
                         }
                         if (dl.isFailure) {
-                            statusMessage = "Download failed: ${dl.exceptionOrNull()?.message}"
-                            isInstallingRootfs = false
-                            snackbarHostState.showSnackbar(statusMessage)
+                            installPhase = InstallPhase.ERROR
+                            installProgress = null
+                            installMessage = "Download failed: ${dl.exceptionOrNull()?.message}"
+                            snackbarHostState.showSnackbar(installMessage)
                             return@launch
                         }
+                        installPhase = InstallPhase.EXTRACTING
+                        installProgress = null
+                        installMessage = "Extracting rootfs…"
                         val ext = rootfsInstaller.extractArchive(archive) { p ->
-                            statusMessage = p.message
+                            installMessage = p.message
                         }
-                        rootfsInstalled = rootfsInstaller.isRootfsInstalled()
-                        isInstallingRootfs = false
-                        statusMessage = if (ext.isSuccess) {
-                            "Installed ${selectedDistro.displayName} rootfs."
+                        if (ext.isSuccess) {
+                            installPhase = InstallPhase.READY
+                            installProgress = 1f
+                            installMessage = "Installed ${selectedDistro.displayName} rootfs."
                         } else {
-                            "Extract failed: ${ext.exceptionOrNull()?.message}"
+                            installPhase = InstallPhase.ERROR
+                            installMessage = "Extract failed: ${ext.exceptionOrNull()?.message}"
                         }
-                        snackbarHostState.showSnackbar(statusMessage)
+                        refreshStats()
                         rescanApps()
+                        snackbarHostState.showSnackbar(installMessage)
                     }
                 },
+                onWipeRootfs = {
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            envManager.rootfsDir.deleteRecursively()
+                            envManager.rootfsDir.mkdirs()
+                        }
+                        installPhase = InstallPhase.IDLE
+                        installProgress = null
+                        installMessage = "Rootfs wiped."
+                        refreshStats()
+                        rescanApps()
+                        snackbarHostState.showSnackbar("Rootfs wiped")
+                    }
+                },
+                onUnmountChroot = {
+                    val umountCmd = CommandBuilder.buildChrootUmountCommand(config)
+                    runOneOff(umountCmd, asRoot = true)
+                    scope.launch { snackbarHostState.showSnackbar("Sent chroot unmount command") }
+                },
+                onRefreshStats = { refreshStats() },
                 onCopyStartCommand = {
                     val cmd = runCatching { CommandBuilder.buildStartCommand(config) }
                         .getOrElse { "Invalid configuration: ${it.message}" }
@@ -390,7 +475,7 @@ private fun AppsTab(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text("Installed Apps", style = MaterialTheme.typography.headlineSmall)
+            Text("NEON//DECK", style = MaterialTheme.typography.headlineSmall)
             OutlinedButton(onClick = onRescan) {
                 Text("Rescan")
             }
@@ -444,170 +529,6 @@ private fun AppsTab(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun TerminalTab(
-    log: String,
-    commandInput: String,
-    onCommandInputChange: (String) -> Unit,
-    onRunCommand: () -> Unit,
-    onCopyLog: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text("Terminal", style = MaterialTheme.typography.headlineSmall)
-        Card(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-        ) {
-            Text(
-                text = log,
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace,
-                modifier = Modifier
-                    .padding(12.dp)
-                    .verticalScroll(rememberScrollState()),
-            )
-        }
-        OutlinedTextField(
-            value = commandInput,
-            onValueChange = onCommandInputChange,
-            label = { Text("Command to run inside container") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onRunCommand) { Text("Run") }
-            OutlinedButton(onClick = onCopyLog) { Text("Copy Log") }
-        }
-    }
-}
-
-@Composable
-private fun SetupTab(
-    rootAvailable: Boolean,
-    rootfsInstalled: Boolean,
-    isInstallingRootfs: Boolean,
-    selectedMode: RuntimeMode,
-    onSelectMode: (RuntimeMode) -> Unit,
-    selectedDistro: DistroId,
-    onSelectDistro: (DistroId) -> Unit,
-    sharedProjectsPath: String,
-    onSharedProjectsPathChange: (String) -> Unit,
-    config: com.antigravity.android.core.ContainerConfig,
-    statusMessage: String,
-    onPrepareLayout: () -> Unit,
-    onDownloadAndInstallRootfs: () -> Unit,
-    onCopyStartCommand: () -> Unit,
-    onCopyVncInstallCommand: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val previewCommand = remember(config) {
-        runCatching { CommandBuilder.buildStartCommand(config) }
-            .getOrElse { "Invalid configuration: ${it.message}" }
-    }
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(16.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text("Setup", style = MaterialTheme.typography.headlineSmall)
-        Text(
-            text = (if (rootAvailable) "Root detected — Chroot auto-selected." else "No root detected — using PRoot.") +
-                if (rootfsInstalled) " • Rootfs installed" else " • Rootfs not installed",
-            style = MaterialTheme.typography.bodySmall,
-        )
-
-        Text("Distribution", style = MaterialTheme.typography.titleSmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            DistroProfile.ALL.forEach { profile ->
-                FilterChip(
-                    selected = selectedDistro == profile.id,
-                    onClick = { onSelectDistro(profile.id) },
-                    label = { Text(profile.id.displayName) },
-                )
-            }
-        }
-
-        Text("Runtime Mode", style = MaterialTheme.typography.titleSmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            RuntimeMode.entries.forEach { mode ->
-                FilterChip(
-                    selected = selectedMode == mode,
-                    onClick = { onSelectMode(mode) },
-                    label = { Text(mode.displayName) },
-                )
-            }
-        }
-
-        OutlinedTextField(
-            value = sharedProjectsPath,
-            onValueChange = onSharedProjectsPathChange,
-            label = { Text("Android shared projects folder") },
-            supportingText = { Text("Mounted at ${config.guestProjectsPath}") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Hybrid Storage Layout", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    text = "Home: ${config.privateHomePath} → ${config.guestHomePath}",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                )
-                Text(
-                    text = "Projects: ${config.sharedProjectsHostPath} → ${config.guestProjectsPath}",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                )
-                Text(text = "Status: $statusMessage", style = MaterialTheme.typography.bodySmall)
-            }
-        }
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Start Command", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    text = previewCommand,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text("Openbox + VNC Setup", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    text = VncServerManager.buildInstallCommand(config),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                )
-            }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onPrepareLayout) { Text("Prepare Layout") }
-            Button(
-                onClick = onDownloadAndInstallRootfs,
-                enabled = !isInstallingRootfs,
-            ) {
-                Text(if (isInstallingRootfs) "Installing…" else "Install Rootfs")
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onCopyStartCommand) { Text("Copy Start") }
-            OutlinedButton(onClick = onCopyVncInstallCommand) { Text("Copy Openbox/VNC") }
         }
     }
 }

@@ -91,7 +91,7 @@ fun VncCanvasScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .background(Color(0xFF141820))
+                .background(Color(0xFF080B12))
                 .pointerInput(state, framebuffer) {
                     detectTapGestures { offset ->
                         lastTap = offset
@@ -112,9 +112,9 @@ fun VncCanvasScreen(
                         dstSize = IntSize(size.width.toInt(), size.height.toInt()),
                     )
                 } else {
-                    // Subtle grid backdrop when waiting for the RFB framebuffer stream.
+                    // Subtle cyberpunk grid backdrop when waiting for the RFB framebuffer stream.
                     val step = 48.dp.toPx()
-                    val gridColor = Color(0xFF1F2633)
+                    val gridColor = Color(0xFF132238)
                     var x = 0f
                     while (x < size.width) {
                         drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
@@ -128,7 +128,7 @@ fun VncCanvasScreen(
                 }
                 if (imageBitmap == null) {
                     lastTap?.let { tap ->
-                        drawCircle(color = Color(0xFF4F8EF7), radius = 10f, center = tap)
+                        drawCircle(color = Color(0xFF00F0FF), radius = 10f, center = tap)
                     }
                 }
             }
