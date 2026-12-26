@@ -40,11 +40,23 @@ class InteractiveTerminalSession(
     private val _history = MutableStateFlow<List<String>>(emptyList())
     val history: StateFlow<List<String>> = _history.asStateFlow()
 
-    fun start(scope: CoroutineScope, asRoot: Boolean, initCommand: String? = null) {
+    fun start(
+        scope: CoroutineScope,
+        asRoot: Boolean,
+        initCommand: String? = null,
+        workingDir: java.io.File? = null,
+    ) {
         stop()
         val cmd = if (asRoot) listOf("su") else listOf("sh")
         val proc = try {
             ProcessBuilder(cmd)
+                .apply {
+                    if (workingDir != null && workingDir.isDirectory) {
+                        directory(workingDir)
+                        environment()["HOME"] = workingDir.absolutePath
+                    }
+                    environment()["TERM"] = "xterm-256color"
+                }
                 .redirectErrorStream(true)
                 .start()
         } catch (e: Exception) {
@@ -56,7 +68,7 @@ class InteractiveTerminalSession(
         process = proc
         writer = BufferedWriter(OutputStreamWriter(proc.outputStream))
         _state.value = TerminalSessionState.RUNNING
-        appendLine("[session started: ${cmd.joinToString(" ")}]")
+        appendLine("[session started: ${cmd.joinToString(" ")} | cwd=${workingDir?.absolutePath ?: "/"}]")
 
         readerJob = scope.launch(Dispatchers.IO) {
             try {

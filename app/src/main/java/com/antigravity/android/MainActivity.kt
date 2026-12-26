@@ -371,7 +371,7 @@ class MainActivity : Activity() {
     // --- Terminal Screen ---
     private fun setupTerminalScreen() {
         btnTermStart.setOnClickListener {
-            terminalSession.start(scope, asRoot = selectedMode == RuntimeMode.CHROOT)
+            terminalSession.start(scope, asRoot = selectedMode == RuntimeMode.CHROOT, workingDir = filesDir)
         }
         btnTermStop.setOnClickListener { terminalSession.stop() }
         findViewById<Button>(R.id.btn_term_clear).setOnClickListener { terminalSession.clear() }
@@ -411,7 +411,7 @@ class MainActivity : Activity() {
             termInput.setText("")
             historyIndex = -1
             if (terminalSession.state.value != TerminalSessionState.RUNNING) {
-                terminalSession.start(scope, asRoot = selectedMode == RuntimeMode.CHROOT)
+                terminalSession.start(scope, asRoot = selectedMode == RuntimeMode.CHROOT, workingDir = filesDir)
             }
             terminalSession.sendCommand(text)
         }
