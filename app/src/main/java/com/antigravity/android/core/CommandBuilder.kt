@@ -20,10 +20,12 @@ object CommandBuilder {
         config: ContainerConfig,
         guestCommand: String = config.distroProfile.defaultShell,
         prootBinary: String = "proot",
+        prootTmpDir: String? = null,
+        prootLoaderPath: String? = null,
     ): String {
         config.validate().getOrThrow()
         return when (config.mode) {
-            RuntimeMode.PROOT -> buildProotCommand(config, guestCommand, prootBinary)
+            RuntimeMode.PROOT -> buildProotCommand(config, guestCommand, prootBinary, prootTmpDir, prootLoaderPath)
             RuntimeMode.CHROOT -> buildChrootCommand(config, guestCommand)
         }
     }
@@ -35,12 +37,23 @@ object CommandBuilder {
         config: ContainerConfig,
         guestCommand: String = config.distroProfile.defaultShell,
         prootBinary: String = "proot",
+        prootTmpDir: String? = null,
+        prootLoaderPath: String? = null,
     ): String {
-        val parts = mutableListOf(
-            shellQuote(prootBinary),
-            "--link2symlink",
-            "-0",
-            "-r", shellQuote(config.rootfsPath),
+        val parts = mutableListOf<String>()
+        if (!prootTmpDir.isNullOrBlank()) {
+            parts.add("PROOT_TMP_DIR=${shellQuote(prootTmpDir)}")
+        }
+        if (!prootLoaderPath.isNullOrBlank()) {
+            parts.add("PROOT_LOADER=${shellQuote(prootLoaderPath)}")
+        }
+        parts.addAll(
+            listOf(
+                shellQuote(prootBinary),
+                "--link2symlink",
+                "-0",
+                "-r", shellQuote(config.rootfsPath),
+            )
         )
         for (mount in config.resolvedMounts()) {
             parts.add("-b")

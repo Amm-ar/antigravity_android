@@ -22,4 +22,15 @@ Run unit tests only:
 
 ## CI
 
-Every push to `main` runs `.github/workflows/build.yml`, which executes `./scripts/build.sh` and uploads the debug APK as a workflow artifact.
+Every push to `main` runs `.github/workflows/build.yml`, which runs unit tests, builds shrunk split-per-ABI release APKs (`arm64-v8a`, `armeabi-v7a`, `x86_64`), uploads all 3 as separate artifacts, and creates a GitHub Release.
+
+## Bundling PRoot for Non-Rooted Devices
+
+Android prevents executing binaries from shared storage or other apps. To enable zero-dependency PRoot on non-rooted devices, place the ABI-specific binaries in `app/src/main/jniLibs/<abi>/` before building:
+
+- `app/src/main/jniLibs/arm64-v8a/libproot.so`
+- `app/src/main/jniLibs/arm64-v8a/libproot-loader.so` *(optional)*
+- `app/src/main/jniLibs/arm64-v8a/libtalloc.so` *(if dynamically linked)*
+
+NeonDeck automatically resolves `nativeLibraryDir/libproot.so`, sets `PROOT_TMP_DIR` to the app cache directory, and sets `PROOT_LOADER` when present.
+

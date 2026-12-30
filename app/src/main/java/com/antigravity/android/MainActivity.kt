@@ -121,7 +121,7 @@ class MainActivity : Activity() {
             nativeLibraryDir = applicationInfo.nativeLibraryDir,
             filesDir = filesDir,
         )
-        val saved = configStore.load(defaultMode = RootChecker.recommendedMode(rootAvailable))
+        val saved = configStore.load(defaultMode = RuntimeMode.PROOT)
         selectedMode = saved.mode
         selectedDistro = saved.distro
 
@@ -248,13 +248,16 @@ class MainActivity : Activity() {
 
     private fun buildLaunchCmd(guestCommand: String): String? {
         if (selectedMode == RuntimeMode.PROOT && prootBinary == null) {
-            toast("PRoot binary not found. Switch to Chroot (Root) in Config or bundle libproot.so.")
+            toast("PRoot binary not found. Bundle libproot.so in jniLibs/ or switch to Chroot (Root) in Config.")
             return null
         }
+        val loaderFile = File(applicationInfo.nativeLibraryDir, "libproot-loader.so")
         return CommandBuilder.buildStartCommand(
             currentConfig(),
             guestCommand = guestCommand,
             prootBinary = prootBinary ?: "proot",
+            prootTmpDir = cacheDir.absolutePath,
+            prootLoaderPath = if (loaderFile.exists()) loaderFile.absolutePath else null,
         )
     }
 
