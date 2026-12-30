@@ -27,6 +27,7 @@ import android.widget.RadioGroup
 import android.widget.TextView
 import android.widget.Toast
 import com.antigravity.android.core.CommandBuilder
+import com.antigravity.android.core.ConfigStore
 import com.antigravity.android.core.ContainerConfig
 import com.antigravity.android.core.DistroId
 import com.antigravity.android.core.EnvironmentManager
@@ -60,6 +61,7 @@ class MainActivity : Activity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private lateinit var envManager: EnvironmentManager
+    private lateinit var configStore: ConfigStore
     private lateinit var appRegistry: AppRegistry
     private lateinit var rootfsInstaller: RootfsInstaller
     private val processRunner = ProcessRunner()
@@ -111,6 +113,7 @@ class MainActivity : Activity() {
         setContentView(R.layout.activity_main)
 
         envManager = EnvironmentManager(filesDir)
+        configStore = ConfigStore(this)
         appRegistry = AppRegistry(envManager.rootfsDir, envManager.privateHomeDir)
         rootfsInstaller = RootfsInstaller(envManager.rootfsDir)
         rootAvailable = RootChecker.isRootAvailable()
@@ -118,9 +121,14 @@ class MainActivity : Activity() {
             nativeLibraryDir = applicationInfo.nativeLibraryDir,
             filesDir = filesDir,
         )
-        selectedMode = RootChecker.recommendedMode(rootAvailable)
+        val saved = configStore.load(defaultMode = RootChecker.recommendedMode(rootAvailable))
+        selectedMode = saved.mode
+        selectedDistro = saved.distro
 
         bindViews()
+        cfgUsername.setText(saved.username)
+        cfgProjects.setText(saved.sharedProjectsPath)
+        cfgDns.setText(saved.dns)
         setupNavigation()
         setupAppsScreen()
         setupDesktopScreen()
@@ -131,6 +139,25 @@ class MainActivity : Activity() {
         updateTopBadge()
         rescanApps()
         refreshStats()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        saveSettings()
+    }
+
+    private fun saveSettings() {
+        configStore.save(
+            ConfigStore.SavedSettings(
+                distro = selectedDistro,
+                mode = selectedMode,
+                username = cfgUsername.text.toString().trim().ifEmpty { "user" },
+                sharedProjectsPath = cfgProjects.text.toString().trim().ifEmpty { "/storage/emulated/0/Projects" },
+                dns = cfgDns.text.toString().trim().ifEmpty { "1.1.1.1, 8.8.8.8" },
+                vncPort = 5901,
+                vncResolution = "1280x720",
+            )
+        )
     }
 
     override fun onDestroy() {
