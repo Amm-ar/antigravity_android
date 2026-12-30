@@ -398,10 +398,25 @@ class MainActivity : Activity() {
         runOneOff(stopCmd)
     }
 
+    private fun prootEnv(): Map<String, String> {
+        val env = mutableMapOf("PROOT_TMP_DIR" to cacheDir.absolutePath)
+        val loaderFile = File(applicationInfo.nativeLibraryDir, "libproot-loader.so")
+        if (loaderFile.exists()) {
+            env["PROOT_LOADER"] = loaderFile.absolutePath
+        }
+        return env
+    }
+
     // --- Terminal Screen ---
     private fun setupTerminalScreen() {
         btnTermStart.setOnClickListener {
-            terminalSession.start(scope, asRoot = selectedMode == RuntimeMode.CHROOT, workingDir = filesDir)
+            envManager.ensureLayout(currentConfig())
+            terminalSession.start(
+                scope,
+                asRoot = selectedMode == RuntimeMode.CHROOT,
+                workingDir = filesDir,
+                extraEnv = prootEnv(),
+            )
         }
         btnTermStop.setOnClickListener { terminalSession.stop() }
         findViewById<Button>(R.id.btn_term_clear).setOnClickListener { terminalSession.clear() }
@@ -441,7 +456,13 @@ class MainActivity : Activity() {
             termInput.setText("")
             historyIndex = -1
             if (terminalSession.state.value != TerminalSessionState.RUNNING) {
-                terminalSession.start(scope, asRoot = selectedMode == RuntimeMode.CHROOT, workingDir = filesDir)
+                envManager.ensureLayout(currentConfig())
+                terminalSession.start(
+                    scope,
+                    asRoot = selectedMode == RuntimeMode.CHROOT,
+                    workingDir = filesDir,
+                    extraEnv = prootEnv(),
+                )
             }
             terminalSession.sendCommand(text)
         }
@@ -529,8 +550,16 @@ class MainActivity : Activity() {
         }
 
         findViewById<Button>(R.id.btn_copy_start).setOnClickListener {
-            val cmd = runCatching { CommandBuilder.buildStartCommand(currentConfig(), prootBinary = prootBinary ?: "proot") }
-                .getOrElse { "Invalid config: ${it.message}" }
+            envManager.ensureLayout(currentConfig())
+            val loaderFile = File(applicationInfo.nativeLibraryDir, "libproot-loader.so")
+            val cmd = runCatching {
+                CommandBuilder.buildStartCommand(
+                    currentConfig(),
+                    prootBinary = prootBinary ?: "proot",
+                    prootTmpDir = cacheDir.absolutePath,
+                    prootLoaderPath = if (loaderFile.exists()) loaderFile.absolutePath else null,
+                )
+            }.getOrElse { "Invalid config: ${it.message}" }
             copy("Start command", cmd)
         }
         findViewById<Button>(R.id.btn_copy_vnc).setOnClickListener {

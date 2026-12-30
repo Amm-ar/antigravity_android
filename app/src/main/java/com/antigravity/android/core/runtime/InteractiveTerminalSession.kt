@@ -48,6 +48,7 @@ class InteractiveTerminalSession(
         asRoot: Boolean,
         initCommand: String? = null,
         workingDir: java.io.File? = null,
+        extraEnv: Map<String, String> = emptyMap(),
     ) {
         stop()
         val cmd = if (asRoot) listOf("su") else listOf("sh")
@@ -59,6 +60,7 @@ class InteractiveTerminalSession(
                         environment()["HOME"] = workingDir.absolutePath
                     }
                     environment()["TERM"] = "xterm-256color"
+                    environment().putAll(extraEnv)
                 }
                 .redirectErrorStream(true)
                 .start()
