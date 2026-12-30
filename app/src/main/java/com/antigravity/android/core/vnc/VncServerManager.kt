@@ -33,7 +33,7 @@ object VncServerManager {
         val port = config.vncPort
         val geometry = config.vncResolution
         return listOf(
-            "Xvnc $display -rfbport $port -geometry $geometry -depth 24 -SecurityTypes None -localhost yes &",
+            "Xvnc $display -rfbport $port -geometry $geometry -depth 24 -SecurityTypes None -localhost yes -AlwaysShared -AcceptSetDesktopSize=1 &",
             "sleep 1",
             "DISPLAY=$display dbus-run-session openbox-session &",
         ).joinToString(" ")

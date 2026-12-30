@@ -53,6 +53,7 @@ object CommandBuilder {
                 "HOME=${shellQuote(config.guestHomePath)}",
                 "USER=${shellQuote(config.username)}",
                 "DISPLAY=${shellQuote(config.display)}",
+                "XDG_RUNTIME_DIR=/tmp",
                 "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
                 "TERM=xterm-256color",
                 guestCommand,
@@ -62,7 +63,8 @@ object CommandBuilder {
     }
 
     /**
-     * Generates a rooted chroot command that bind-mounts the hybrid directories and enters the rootfs.
+     * Generates a rooted chroot command that idempotently bind-mounts the hybrid directories
+     * (skipping already-mounted targets) and enters the rootfs.
      */
     fun buildChrootCommand(
         config: ContainerConfig,
@@ -71,7 +73,7 @@ object CommandBuilder {
         val rootfs = config.rootfsPath.trimEnd('/')
         val mountLines = config.resolvedMounts().map { mount ->
             val target = "$rootfs${mount.guestPath}"
-            val bindCmd = "mkdir -p ${shellQuote(target)} && mount --bind ${shellQuote(mount.hostPath)} ${shellQuote(target)}"
+            val bindCmd = "mkdir -p ${shellQuote(target)} && (mountpoint -q ${shellQuote(target)} || mount --bind ${shellQuote(mount.hostPath)} ${shellQuote(target)})"
             if (mount.readOnly) {
                 "$bindCmd && mount -o remount,bind,ro ${shellQuote(target)}"
             } else {
@@ -79,7 +81,7 @@ object CommandBuilder {
             }
         }
         val shmTarget = "$rootfs/dev/shm"
-        val shmLine = "mkdir -p ${shellQuote(shmTarget)} && mount -t tmpfs -o size=256M tmpfs ${shellQuote(shmTarget)}"
+        val shmLine = "mkdir -p ${shellQuote(shmTarget)} && (mountpoint -q ${shellQuote(shmTarget)} || mount -t tmpfs -o size=256M tmpfs ${shellQuote(shmTarget)})"
         val enterLine = buildString {
             append("chroot ")
             append(shellQuote(rootfs))
@@ -87,6 +89,7 @@ object CommandBuilder {
             append(" HOME=").append(shellQuote(config.guestHomePath))
             append(" USER=").append(shellQuote(config.username))
             append(" DISPLAY=").append(shellQuote(config.display))
+            append(" XDG_RUNTIME_DIR=/tmp")
             append(" PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
             append(" TERM=xterm-256color ")
             append(guestCommand)
