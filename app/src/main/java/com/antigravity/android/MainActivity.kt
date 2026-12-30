@@ -551,16 +551,16 @@ class MainActivity : Activity() {
 
         findViewById<Button>(R.id.btn_copy_start).setOnClickListener {
             envManager.ensureLayout(currentConfig())
-            val loaderFile = File(applicationInfo.nativeLibraryDir, "libproot-loader.so")
-            val cmd = runCatching {
-                CommandBuilder.buildStartCommand(
-                    currentConfig(),
-                    prootBinary = prootBinary ?: "proot",
-                    prootTmpDir = cacheDir.absolutePath,
-                    prootLoaderPath = if (loaderFile.exists()) loaderFile.absolutePath else null,
-                )
-            }.getOrElse { "Invalid config: ${it.message}" }
-            copy("Start command", cmd)
+            val cmd = buildLaunchCmd(currentConfig().distroProfile.defaultShell) ?: return@setOnClickListener
+            switchTab(2)
+            terminalSession.start(
+                scope,
+                asRoot = selectedMode == RuntimeMode.CHROOT,
+                initCommand = cmd,
+                workingDir = filesDir,
+                extraEnv = prootEnv(),
+            )
+            toast("Starting ${selectedDistro.displayName}…")
         }
         findViewById<Button>(R.id.btn_copy_vnc).setOnClickListener {
             copy("Openbox/VNC install", VncServerManager.buildInstallCommand(currentConfig()))
