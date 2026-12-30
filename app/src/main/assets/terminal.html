@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>NEON//SHELL</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: #080B12;
+    color: #E6F1FF;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.38;
+    overflow: hidden;
+  }
+  #term {
+    width: 100%;
+    height: 100%;
+    overflow-y: auto;
+    overflow-x: auto;
+    padding: 8px 10px 20px 10px;
+    white-space: pre-wrap;
+    word-break: break-all;
+    -webkit-user-select: text;
+    user-select: text;
+  }
+  .line { min-height: 1.38em; }
+  .bold { font-weight: 700; }
+  .dim { opacity: 0.65; }
+  .italic { font-style: italic; }
+  .underline { text-decoration: underline; }
+  .cursor {
+    display: inline-block;
+    width: 7px;
+    height: 1.15em;
+    background: #00F0FF;
+    vertical-align: text-bottom;
+    animation: blink 1s step-end infinite;
+  }
+  @keyframes blink {
+    50% { opacity: 0; }
+  }
+</style>
+</head>
+<body>
+<div id="term" tabindex="0"></div>
+<script>
+(function() {
+  const termEl = document.getElementById('term');
+
+  // Cyberpunk NeonDeck 16-color ANSI palette
+  const ANSI_COLORS = [
+    '#1A2233', '#FF3B5C', '#A8FF00', '#FFD166',
+    '#00B4D8', '#FF2A85', '#00F0FF', '#E6F1FF',
+    '#5C6F91', '#FF6B81', '#C8FF4D', '#FFE08A',
+    '#48CAE4', '#FF66B2', '#66F7FF', '#FFFFFF'
+  ];
+
+  let lines = [''];
+  let curLine = 0;
+  let fg = null;
+  let bg = null;
+  let bold = false;
+  let dim = false;
+  let italic = false;
+  let underline = false;
+  let pendingEsc = '';
+  let renderScheduled = false;
+
+  const MAX_LINES = 600;
+
+  function escapeHtml(s) {
+    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function styleSpan(text) {
+    if (!text) return '';
+    const classes = [];
+    const styles = [];
+    if (bold) classes.push('bold');
+    if (dim) classes.push('dim');
+    if (italic) classes.push('italic');
+    if (underline) classes.push('underline');
+    if (fg) styles.push('color:' + fg);
+    if (bg) styles.push('background:' + bg);
+    if (classes.length === 0 && styles.length === 0) return escapeHtml(text);
+    const clsAttr = classes.length ? ' class="' + classes.join(' ') + '"' : '';
+    const styAttr = styles.length ? ' style="' + styles.join(';') + '"' : '';
+    return '<span' + clsAttr + styAttr + '>' + escapeHtml(text) + '</span>';
+  }
+
+  function applySgr(codesStr) {
+    if (!codesStr) {
+      fg = null; bg = null; bold = false; dim = false; italic = false; underline = false;
+      return;
+    }
+    const codes = codesStr.split(';').map(c => parseInt(c, 10));
+    for (let i = 0; i < codes.length; i++) {
+      const c = isNaN(codes[i]) ? 0 : codes[i];
+      if (c === 0) { fg = null; bg = null; bold = false; dim = false; italic = false; underline = false; }
+      else if (c === 1) bold = true;
+      else if (c === 2) dim = true;
+      else if (c === 3) italic = true;
+      else if (c === 4) underline = true;
+      else if (c === 22) { bold = false; dim = false; }
+      else if (c === 23) italic = false;
+      else if (c === 24) underline = false;
+      else if (c === 39) fg = null;
+      else if (c === 49) bg = null;
+      else if (c >= 30 && c <= 37) fg = ANSI_COLORS[c - 30];
+      else if (c >= 90 && c <= 97) fg = ANSI_COLORS[c - 90 + 8];
+      else if (c >= 40 && c <= 47) bg = ANSI_COLORS[c - 40];
+      else if (c >= 100 && c <= 107) bg = ANSI_COLORS[c - 100 + 8];
+    }
+  }
+
+  function scheduleRender() {
+    if (renderScheduled) return;
+    renderScheduled = true;
+    requestAnimationFrame(() => {
+      renderScheduled = false;
+      let html = '';
+      for (let i = 0; i < lines.length; i++) {
+        if (i === lines.length - 1) {
+          html += '<div class="line">' + lines[i] + '<span class="cursor"></span></div>';
+        } else {
+          html += '<div class="line">' + lines[i] + '</div>';
+        }
+      }
+      termEl.innerHTML = html;
+      termEl.scrollTop = termEl.scrollHeight;
+    });
+  }
+
+  function writeText(chunk) {
+    let data = pendingEsc + chunk;
+    pendingEsc = '';
+    let i = 0;
+    let buf = '';
+
+    function flushBuf() {
+      if (buf.length > 0) {
+        lines[curLine] += styleSpan(buf);
+        buf = '';
+      }
+    }
+
+    while (i < data.length) {
+      const ch = data[i];
+      if (ch === '\x1b') {
+        flushBuf();
+        const rest = data.slice(i);
+        if (rest.length < 2) {
+          pendingEsc = rest;
+          break;
+        }
+        if (rest[1] === '[') {
+          const m = rest.match(/^\x1b\[([0-9;?]*)([@-~])/);
+          if (!m) {
+            pendingEsc = rest;
+            break;
+          }
+          const params = m[1];
+          const cmd = m[2];
+          if (cmd === 'm') {
+            applySgr(params);
+          } else if (cmd === 'J' && (params === '2' || params === '3')) {
+            lines = [''];
+            curLine = 0;
+          } else if (cmd === 'K') {
+            lines[curLine] = '';
+          }
+          i += m[0].length;
+          continue;
+        }
+        i += 2;
+        continue;
+      }
+      if (ch === '\r') {
+        flushBuf();
+        if (i + 1 < data.length && data[i + 1] === '\n') {
+          i++;
+        } else {
+          lines[curLine] = '';
+          i++;
+          continue;
+        }
+      }
+      if (ch === '\n') {
+        flushBuf();
+        lines.push('');
+        if (lines.length > MAX_LINES) {
+          lines.shift();
+        } else {
+          curLine++;
+        }
+        i++;
+        continue;
+      }
+      if (ch === '\b') {
+        flushBuf();
+        // Simple trim fallback
+        i++;
+        continue;
+      }
+      buf += ch;
+      i++;
+    }
+    flushBuf();
+    scheduleRender();
+  }
+
+  function decodeB64(b64) {
+    try {
+      const binary = atob(b64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return new TextDecoder('utf-8').decode(bytes);
+    } catch (e) {
+      return '';
+    }
+  }
+
+  window.termWriteB64 = function(b64) {
+    writeText(decodeB64(b64));
+  };
+
+  window.termClear = function() {
+    lines = [''];
+    curLine = 0;
+    scheduleRender();
+  };
+
+  window.termSetLinesB64 = function(b64) {
+    lines = [''];
+    curLine = 0;
+    fg = null; bg = null; bold = false; dim = false; italic = false; underline = false;
+    writeText(decodeB64(b64));
+  };
+
+  // Initial welcome line
+  writeText('\x1b[36;1mNEON//SHELL\x1b[0m \x1b[32mready\x1b[0m — ANSI/VT100 WebView terminal\n');
+})();
+</script>
+</body>
+</html>

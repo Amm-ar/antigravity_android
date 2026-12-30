@@ -37,6 +37,9 @@ class InteractiveTerminalSession(
     private val _lines = MutableStateFlow<List<String>>(listOf("NEON//DECK interactive shell ready."))
     val lines: StateFlow<List<String>> = _lines.asStateFlow()
 
+    private val _rawLines = MutableStateFlow<List<String>>(listOf("\u001B[36;1mNEON//DECK\u001B[0m interactive shell ready."))
+    val rawLines: StateFlow<List<String>> = _rawLines.asStateFlow()
+
     private val _history = MutableStateFlow<List<String>>(emptyList())
     val history: StateFlow<List<String>> = _history.asStateFlow()
 
@@ -99,7 +102,7 @@ class InteractiveTerminalSession(
         if (trimmed.isNotEmpty()) {
             _history.value = (_history.value + trimmed).takeLast(50)
         }
-        appendLine("$ $trimmed")
+        appendLine("\u001B[36m$\u001B[0m $trimmed")
         writeRaw("$trimmed\n")
     }
 
@@ -139,6 +142,7 @@ class InteractiveTerminalSession(
 
     fun clear() {
         _lines.value = listOf("[buffer cleared]")
+        _rawLines.value = listOf("\u001B[2J\u001B[2m[buffer cleared]\u001B[0m")
     }
 
     fun stop() {
@@ -167,6 +171,7 @@ class InteractiveTerminalSession(
     private fun appendLine(rawLine: String) {
         if (AnsiParser.isClearScreen(rawLine)) {
             _lines.value = emptyList()
+            _rawLines.value = emptyList()
         }
         val cleaned = AnsiParser.applyCarriageReturn(AnsiParser.stripAnsi(rawLine))
         val current = _lines.value
@@ -174,6 +179,12 @@ class InteractiveTerminalSession(
             current.drop(current.size - maxLines + 1) + cleaned
         } else {
             current + cleaned
+        }
+        val currentRaw = _rawLines.value
+        _rawLines.value = if (currentRaw.size >= maxLines) {
+            currentRaw.drop(currentRaw.size - maxLines + 1) + rawLine
+        } else {
+            currentRaw + rawLine
         }
     }
 }

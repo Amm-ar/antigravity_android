@@ -11,9 +11,12 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Base64
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.GridLayout
@@ -21,7 +24,6 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.RadioButton
 import android.widget.RadioGroup
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.antigravity.android.core.CommandBuilder
@@ -90,8 +92,8 @@ class MainActivity : Activity() {
     private lateinit var btnVncStop: Button
 
     private lateinit var termStatusBadge: TextView
-    private lateinit var termOutput: TextView
-    private lateinit var termScroll: ScrollView
+    private lateinit var termWebView: WebView
+    private var termPageLoaded = false
     private lateinit var termInput: EditText
     private lateinit var btnTermStart: Button
     private lateinit var btnTermStop: Button
@@ -168,8 +170,7 @@ class MainActivity : Activity() {
         btnVncStop = findViewById(R.id.btn_vnc_stop)
 
         termStatusBadge = findViewById(R.id.term_status_badge)
-        termOutput = findViewById(R.id.term_output)
-        termScroll = findViewById(R.id.term_scroll)
+        termWebView = findViewById(R.id.term_webview)
         termInput = findViewById(R.id.term_input)
         btnTermStart = findViewById(R.id.btn_term_start)
         btnTermStop = findViewById(R.id.btn_term_stop)
@@ -370,6 +371,17 @@ class MainActivity : Activity() {
 
     // --- Terminal Screen ---
     private fun setupTerminalScreen() {
+        termWebView.setBackgroundColor(Color.parseColor("#080B12"))
+        termWebView.settings.javaScriptEnabled = true
+        termWebView.settings.domStorageEnabled = false
+        termWebView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                termPageLoaded = true
+                pushTerminalLines(terminalSession.rawLines.value)
+            }
+        }
+        termWebView.loadUrl("file:///android_asset/terminal.html")
+
         btnTermStart.setOnClickListener {
             terminalSession.start(scope, asRoot = selectedMode == RuntimeMode.CHROOT, workingDir = filesDir)
         }
@@ -426,6 +438,13 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun pushTerminalLines(lines: List<String>) {
+        if (!termPageLoaded) return
+        val joined = lines.joinToString("\n")
+        val b64 = Base64.encodeToString(joined.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        termWebView.evaluateJavascript("window.termSetLinesB64('$b64');", null)
+    }
+
     private fun observeTerminal() {
         scope.launch {
             terminalSession.state.collect { st ->
@@ -436,9 +455,8 @@ class MainActivity : Activity() {
             }
         }
         scope.launch {
-            terminalSession.lines.collect { lines ->
-                termOutput.text = lines.joinToString("\n")
-                termScroll.post { termScroll.fullScroll(View.FOCUS_DOWN) }
+            terminalSession.rawLines.collect { lines ->
+                pushTerminalLines(lines)
             }
         }
     }
