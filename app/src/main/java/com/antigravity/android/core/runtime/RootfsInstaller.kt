@@ -1,12 +1,16 @@
 package com.antigravity.android.core.runtime
 
+import android.system.Os
 import com.antigravity.android.core.DistroId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.zip.GZIPInputStream
 
 /**
  * Progress updates emitted while downloading or extracting a rootfs archive.
@@ -18,6 +22,8 @@ data class RootfsInstallProgress(
 
 /**
  * Downloads and extracts Alpine Linux or Ubuntu rootfs `.tar.gz` archives into the app's rootfs directory.
+ * Uses a pure-Kotlin tar.gz extractor with [Os.symlink] and [Os.chmod] to avoid Android toybox `tar`
+ * rejecting rootfs symlinks like `/bin/busybox`.
  */
 class RootfsInstaller(private val rootfsDir: File) {
 
@@ -27,7 +33,8 @@ class RootfsInstaller(private val rootfsDir: File) {
     fun isRootfsInstalled(): Boolean {
         return File(rootfsDir, "bin/sh").exists() ||
             File(rootfsDir, "bin/ash").exists() ||
-            File(rootfsDir, "bin/bash").exists()
+            File(rootfsDir, "bin/bash").exists() ||
+            File(rootfsDir, "bin/busybox").exists()
     }
 
     /**
@@ -103,7 +110,8 @@ class RootfsInstaller(private val rootfsDir: File) {
     }
 
     /**
-     * Extracts a `.tar.gz` rootfs archive into [rootfsDir] using the system `tar` binary.
+     * Extracts a `.tar.gz` rootfs archive into [rootfsDir] in pure Kotlin, preserving symlinks
+     * and POSIX executable permissions without relying on Android toybox `tar`.
      */
     suspend fun extractArchive(
         archiveFile: File,
@@ -113,15 +121,121 @@ class RootfsInstaller(private val rootfsDir: File) {
             require(archiveFile.isFile) { "Archive not found: ${archiveFile.absolutePath}" }
             rootfsDir.mkdirs()
             onProgress(RootfsInstallProgress("Extracting ${archiveFile.name}…"))
-            val process = ProcessBuilder(
-                "tar", "-xzf", archiveFile.absolutePath, "-C", rootfsDir.absolutePath
-            ).redirectErrorStream(true).start()
-            val output = process.inputStream.bufferedReader().readText()
-            val exitCode = process.waitFor()
-            if (exitCode != 0) {
-                throw IllegalStateException("tar exited with code $exitCode: $output")
+
+            val header = ByteArray(512)
+            val copyBuf = ByteArray(32 * 1024)
+            var extractedCount = 0
+
+            GZIPInputStream(BufferedInputStream(FileInputStream(archiveFile))).use { gz ->
+                while (true) {
+                    val read = readFully(gz, header)
+                    if (read < 512) break
+                    if (header.all { it == 0.toByte() }) break
+
+                    val rawName = readCString(header, 0, 100)
+                    val prefix = readCString(header, 345, 155)
+                    val fullName = if (prefix.isNotEmpty()) "$prefix/$rawName" else rawName
+                    val cleanName = fullName.removePrefix("./").removePrefix("/")
+                    val mode = parseOctal(header, 100, 8)
+                    val size = parseOctal(header, 124, 12)
+                    val typeFlag = header[156].toInt().toChar()
+                    val linkName = readCString(header, 157, 100)
+
+                    if (cleanName.isNotEmpty() && !cleanName.contains("..")) {
+                        val target = File(rootfsDir, cleanName)
+                        when (typeFlag) {
+                            '5' -> { // Directory
+                                target.mkdirs()
+                                if (mode > 0) runCatching { Os.chmod(target.absolutePath, mode.toInt() and 0xFFF) }
+                            }
+                            '2' -> { // Symlink (do NOT resolve against Android host root)
+                                target.parentFile?.mkdirs()
+                                if (target.exists()) target.delete()
+                                runCatching { Os.symlink(linkName, target.absolutePath) }
+                            }
+                            '1' -> { // Hardlink
+                                target.parentFile?.mkdirs()
+                                val orig = File(rootfsDir, linkName.removePrefix("./").removePrefix("/"))
+                                if (target.exists()) target.delete()
+                                if (orig.exists()) {
+                                    runCatching { Os.link(orig.absolutePath, target.absolutePath) }
+                                }
+                            }
+                            '0', '\u0000' -> { // Regular file
+                                target.parentFile?.mkdirs()
+                                FileOutputStream(target).use { out ->
+                                    var remaining = size
+                                    while (remaining > 0) {
+                                        val toRead = minOf(remaining, copyBuf.size.toLong()).toInt()
+                                        val n = gz.read(copyBuf, 0, toRead)
+                                        if (n <= 0) break
+                                        out.write(copyBuf, 0, n)
+                                        remaining -= n
+                                    }
+                                }
+                                if (mode > 0) runCatching { Os.chmod(target.absolutePath, mode.toInt() and 0xFFF) }
+                            }
+                            else -> {
+                                skipFully(gz, size)
+                            }
+                        }
+                    } else {
+                        skipFully(gz, size)
+                    }
+
+                    // Advance to 512-byte boundary for file data if not already consumed
+                    val padding = (512 - (size % 512)) % 512
+                    if (typeFlag != '0' && typeFlag != '\u0000' && size > 0) {
+                        // Already skipped above
+                    }
+                    if (padding > 0 && (typeFlag == '0' || typeFlag == '\u0000')) {
+                        skipFully(gz, padding)
+                    }
+
+                    extractedCount++
+                    if (extractedCount % 250 == 0) {
+                        onProgress(RootfsInstallProgress("Extracted $extractedCount entries…"))
+                    }
+                }
             }
-            onProgress(RootfsInstallProgress("Rootfs extracted to ${rootfsDir.absolutePath}", 1f))
+
+            onProgress(RootfsInstallProgress("Extracted $extractedCount entries.", 1f))
         }
+    }
+
+    private fun readFully(input: GZIPInputStream, buf: ByteArray): Int {
+        var total = 0
+        while (total < buf.size) {
+            val n = input.read(buf, total, buf.size - total)
+            if (n <= 0) break
+            total += n
+        }
+        return total
+    }
+
+    private fun skipFully(input: GZIPInputStream, count: Long) {
+        var remaining = count
+        val tmp = ByteArray(4096)
+        while (remaining > 0) {
+            val toRead = minOf(remaining, tmp.size.toLong()).toInt()
+            val n = input.read(tmp, 0, toRead)
+            if (n <= 0) break
+            remaining -= n
+        }
+    }
+
+    private fun readCString(buf: ByteArray, offset: Int, length: Int): String {
+        var end = offset
+        val limit = (offset + length).coerceAtMost(buf.size)
+        while (end < limit && buf[end] != 0.toByte()) {
+            end++
+        }
+        return String(buf, offset, end - offset, Charsets.UTF_8).trim()
+    }
+
+    private fun parseOctal(buf: ByteArray, offset: Int, length: Int): Long {
+        val str = readCString(buf, offset, length).trim()
+        if (str.isEmpty()) return 0L
+        return str.toLongOrNull(8) ?: 0L
     }
 }
