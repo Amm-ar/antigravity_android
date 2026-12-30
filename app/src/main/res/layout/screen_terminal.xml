@@ -82,19 +82,26 @@
             android:textSize="10sp" />
     </LinearLayout>
 
-    <FrameLayout
+    <ScrollView
+        android:id="@+id/term_scroll"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
         android:background="@drawable/bg_card_neon"
-        android:padding="2dp">
+        android:fillViewport="true"
+        android:padding="10dp">
 
-        <WebView
-            android:id="@+id/term_webview"
+        <TextView
+            android:id="@+id/term_output"
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:background="@color/nd_obsidian" />
-    </FrameLayout>
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:lineSpacingMultiplier="1.25"
+            android:text="NEON//DECK interactive shell ready.\nTap START or enter a command below."
+            android:textColor="@color/nd_ice"
+            android:textIsSelectable="true"
+            android:textSize="12sp" />
+    </ScrollView>
 
     <!-- Quick Keys Toolbar -->
     <HorizontalScrollView
